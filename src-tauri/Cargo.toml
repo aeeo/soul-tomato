@@ -1,0 +1,38 @@
+[package]
+name = "soul-tomato"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+rust-version = "1.88"
+description = "菜单栏番茄钟：剩余时间、阶段与今日完成数，一眼可见，完成时提醒"
+
+[lib]
+name = "soul_tomato_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+fs2 = "0.4"
+libc = "0.2"
+
+# 桌面 MCP 依赖只在 macOS / Windows 目标上解析；Android 目标不链接 rmcp。
+# 由 app-mcp 技能填充，重复执行不会重复写入。
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+# @@soul-app:mcp-deps:begin
+rmcp = { version = "=3.10.0", default-features = false, features = ["server", "macros", "transport-io", "schemars"] }
+schemars = "1"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+# @@soul-app:mcp-deps:end
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+# panic=abort 有体积收益，也改变 panic 行为：样板可用，正式应用需评估进程退出与用户数据保护。
+panic = "abort"

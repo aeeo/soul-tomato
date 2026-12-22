@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <link rel="icon" href="favicon.png" type="image/png">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SoulTomato 设置</title>
+  <link rel="stylesheet" href="./app.css">
+</head>
+<body>
+  <main class="tomato">
+    <header class="tomato__head">
+      <h1 class="tomato__title">设置</h1>
+      <p class="tomato__sub">时长只影响下一段，正在跑的一段不变。</p>
+    </header>
+
+    <form id="form" class="tomato__form" novalidate>
+      <div class="field">
+        <label for="work">专注（分钟）</label>
+        <input id="work" type="number" min="1" max="180" step="1" inputmode="numeric">
+      </div>
+      <div class="field">
+        <label for="short">短休（分钟）</label>
+        <input id="short" type="number" min="1" max="180" step="1" inputmode="numeric">
+      </div>
+      <div class="field">
+        <label for="long">长休（分钟）</label>
+        <input id="long" type="number" min="1" max="180" step="1" inputmode="numeric">
+      </div>
+      <div class="field">
+        <label for="rounds">每几轮进入长休</label>
+        <input id="rounds" type="number" min="1" max="12" step="1" inputmode="numeric">
+      </div>
+
+      <label class="tomato__switch">
+        <span>完成时发系统通知</span>
+        <input id="notify" type="checkbox">
+      </label>
+
+      <p id="hint" class="hint" role="status" aria-live="polite"></p>
+
+      <div class="tomato__actions">
+        <button type="submit">保存</button>
+        <button type="button" id="close">关闭</button>
+      </div>
+    </form>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>

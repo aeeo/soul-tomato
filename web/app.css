@@ -1,0 +1,71 @@
+/* 320 × 420 菜单栏设置窗。标签与输入并排，提示换行时允许窗口内容滚动。 */
+body {
+  margin: 0;
+  background: #fbfbfc;
+  color: #101014;
+  font: 14px/1.5 system-ui, sans-serif;
+}
+
+.tomato { padding: 20px; }
+.tomato__title { margin: 0; font: 600 23px/1.2 system-ui, sans-serif; }
+.tomato__sub, .hint { margin: 4px 0 0; color: #55555e; font-size: 12px; }
+.tomato__form { display: grid; gap: 12px; margin-top: 16px; }
+.field, .tomato__switch, .tomato__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.field { font-size: 13px; color: #55555e; }
+input, button { margin: 0; box-sizing: border-box; font: inherit; }
+input[type="number"] {
+  width: 112px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid #dedee4;
+  border-radius: 12px;
+  background: white;
+  color: #101014;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tomato__switch { min-height: 34px; cursor: pointer; }
+#notify {
+  appearance: none;
+  width: 38px;
+  height: 22px;
+  border-radius: 12px;
+  background: #898993;
+  padding: 3px;
+  cursor: pointer;
+}
+#notify::before {
+  content: "";
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: white;
+}
+#notify:checked { background: #51369c; }
+#notify:checked::before { margin-left: auto; }
+
+.hint { min-height: 18px; overflow-wrap: anywhere; }
+.hint[data-tone="bad"] { color: #ad2531; }
+.hint[data-tone="ok"] { color: #126442; }
+button {
+  flex: 1;
+  height: 34px;
+  border: none;
+  border-radius: 18px;
+  background: #17171c;
+  color: white;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#close { background: transparent; color: #55555e; }
+#close:hover { background: #ededf0; }
+button:active { opacity: .75; }
+:focus-visible { outline: 2px solid #51369c; outline-offset: 2px; }
