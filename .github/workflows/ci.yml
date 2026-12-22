@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: '要检出的 ref；release 调用时传 tag，留空用触发提交'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Cargo tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Build app bundle
+        run: |
+          cargo build --release --locked --manifest-path src-tauri/Cargo.toml
+          bash scripts/build-app.sh
+
+      - name: Verify bundle
+        run: codesign --verify --strict --verbose=2 build/SoulTomato.app
