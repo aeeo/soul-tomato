@@ -27,7 +27,8 @@ jobs:
 
   release:
     needs: test
-    runs-on: macos-latest
+    # macOS arm64 runner 容量长期紧张，发布任务改用 Intel 池；产物仍是 universal。
+    runs-on: macos-15-intel
     timeout-minutes: 60
     permissions:
       contents: write
