@@ -118,7 +118,7 @@ pub struct ConfigSetArgs {
     pub long_break_minutes: Option<u32>,
     /// 每几轮进入长休（1–12）；省略表示不改
     pub rounds_per_long_break: Option<u32>,
-    /// 完成后是否发系统通知；省略表示不改
+    /// 完成后是否提醒（macOS 为系统通知，Windows 为应用内提示窗）；省略表示不改
     pub notify: Option<bool>,
 }
 
@@ -235,7 +235,7 @@ impl Server {
 
     #[tool(
         name = "soultomato_open",
-        description = "打开 SoulTomato 菜单栏 App（已在运行时只把它带到前台）。"
+        description = "打开 SoulTomato 应用（macOS 菜单栏 / Windows 托盘；已在运行时唤起设置窗）。"
     )]
     async fn open(&self, Parameters(_): Parameters<EmptyArgs>) -> Result<String, String> {
         self.app.open_app().map_err(app_err)?;

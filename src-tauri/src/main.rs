@@ -3,6 +3,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    // Windows release 是 GUI 子系统：被直接输入到 cmd/PowerShell 时补接父控制台，
+    // 让 CLI / `--mcp-list` 的输出可见；管道/重定向/MCP 已有有效句柄时不做改动。
+    #[cfg(target_os = "windows")]
+    {
+        if soul_tomato_lib::mcp::list_requested() || soul_tomato_lib::cli::requested() {
+            soul_tomato_lib::console::ensure_parent_console();
+        }
+    }
+
     // MCP 模式必须在创建窗口、初始化 GUI 事件循环、抢占单例锁之前分流。
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {

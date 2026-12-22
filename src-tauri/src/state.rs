@@ -1,14 +1,14 @@
 //! `state.json` / `state.lock` / `gui.lock`：跨进程唯一事实源。
 //!
 //! 写入协议（GUI / CLI / MCP 共用）：
-//! 1. `flock(LOCK_EX)`，最多等 500ms（超时 CLI 退出 4）；
+//! 1. 文件锁（Unix `flock` / Windows `LockFileEx`），最多等 500ms（超时 CLI 退出 4）；
 //! 2. 持锁读，读-改-写，禁止盲写；
-//! 3. 临时文件 + fsync + rename + chmod 0600 + fsync(dir)，`revision += 1`；
-//! 4. 释放锁；GUI 存活时 `kill(guiPid, SIGUSR1)` 让它重读。
+//! 3. 临时文件 + fsync + rename + chmod 0600（仅 Unix；Windows 依赖用户目录 ACL）+ fsync(dir)，
+//!    `revision += 1`；
+//! 4. 释放锁；GUI 存活时 Unix 发 `SIGUSR1`，Windows 置位命名事件让它重读。
 
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,6 +17,7 @@ use fs2::FileExt;
 
 use crate::config::{self, Config};
 use crate::core::{self, Completion, State, STATE_VERSION};
+use crate::fsutil;
 use crate::timer::{self, Clock, SystemClock};
 
 pub const APP_DIR: &str = "soul-tomato";
@@ -70,16 +71,47 @@ impl From<io::Error> for AppError {
     }
 }
 
+/// Windows 上 fs2 的锁冲突返回 `ERROR_LOCK_VIOLATION`，标准库不一定映射成
+/// `WouldBlock`；用 fs2 自己的“争用错误”做比较，Unix 的 `flock` 也走同一条路。
+fn is_lock_contended(err: &io::Error) -> bool {
+    if err.kind() == io::ErrorKind::WouldBlock {
+        return true;
+    }
+    match (err.raw_os_error(), fs2::lock_contended_error().raw_os_error()) {
+        (Some(actual), Some(contended)) => actual == contended,
+        _ => false,
+    }
+}
+
 pub fn data_dir() -> Result<PathBuf, AppError> {
     if let Ok(value) = std::env::var("SOUL_TOMATO_HOME") {
         if !value.trim().is_empty() {
             return Ok(PathBuf::from(value));
         }
     }
-    if let Ok(home) = std::env::var("HOME") {
-        return Ok(PathBuf::from(home)
-            .join("Library/Application Support")
-            .join(APP_DIR));
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            return Ok(PathBuf::from(home)
+                .join("Library/Application Support")
+                .join(APP_DIR));
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            if !appdata.trim().is_empty() {
+                return Ok(PathBuf::from(appdata).join(APP_DIR));
+            }
+        }
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            if !profile.trim().is_empty() {
+                return Ok(PathBuf::from(profile)
+                    .join("AppData")
+                    .join("Roaming")
+                    .join(APP_DIR));
+            }
+        }
     }
     Err(AppError::Io(
         "找不到用户数据目录：设置 SOUL_TOMATO_HOME 后重试".into(),
@@ -97,9 +129,8 @@ impl Store {
     }
 
     pub fn at(dir: PathBuf) -> Result<Self, AppError> {
-        fs::create_dir_all(&dir)
+        fsutil::create_private_dir(&dir)
             .map_err(|e| AppError::Io(format!("创建数据目录 {} 失败：{e}", dir.display())))?;
-        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
         Ok(Self { dir })
     }
 
@@ -120,7 +151,7 @@ impl Store {
     }
 
     fn open_lock(&self, path: &Path) -> Result<fs::File, AppError> {
-        fs::create_dir_all(&self.dir)
+        fsutil::create_private_dir(&self.dir)
             .map_err(|e| AppError::Io(format!("创建数据目录 {} 失败：{e}", self.dir.display())))?;
         fs::OpenOptions::new()
             .create(true)
@@ -136,7 +167,7 @@ impl Store {
         loop {
             match file.try_lock_exclusive() {
                 Ok(()) => return Ok(()),
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                Err(err) if is_lock_contended(&err) => {
                     if start.elapsed() >= LOCK_TIMEOUT {
                         return Err(AppError::LockTimeout);
                     }
@@ -184,16 +215,14 @@ impl Store {
                 .map_err(|e| AppError::Io(format!("写入 {} 失败：{e}", tmp.display())))?;
             file.write_all(b"\n")
                 .map_err(|e| AppError::Io(format!("写入 {} 失败：{e}", tmp.display())))?;
-            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
-                .map_err(|e| AppError::Io(format!("设置 0600 失败：{e}")))?;
+            fsutil::restrict_file(&tmp)
+                .map_err(|e| AppError::Io(format!("收紧文件权限失败：{e}")))?;
             file.sync_all()
                 .map_err(|e| AppError::Io(format!("同步 {} 失败：{e}", tmp.display())))?;
         }
-        fs::rename(&tmp, &path)
+        fsutil::replace_file(&tmp, &path)
             .map_err(|e| AppError::Io(format!("替换 {} 失败：{e}", path.display())))?;
-        if let Ok(handle) = fs::File::open(&self.dir) {
-            let _ = handle.sync_all();
-        }
+        fsutil::sync_dir(&self.dir);
         Ok(())
     }
 
@@ -249,7 +278,7 @@ impl Store {
         let file = self.open_lock(&self.gui_lock_path())?;
         match file.try_lock_exclusive() {
             Ok(()) => Ok(Some(file)),
-            Err(err) if err.kind() == io::ErrorKind::WouldBlock => Ok(None),
+            Err(err) if is_lock_contended(&err) => Ok(None),
             Err(err) => Err(AppError::Io(format!("获取 gui.lock 失败：{err}"))),
         }
     }
@@ -262,7 +291,7 @@ impl Store {
                     let _ = file.unlock();
                     false
                 }
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => true,
+                Err(err) if is_lock_contended(&err) => true,
                 Err(_) => false,
             },
             Err(_) => false,
@@ -414,8 +443,8 @@ impl App {
         if self.store.gui_running() {
             if let Ok(state) = self.store.read_raw(&*self.clock) {
                 if state.gui_pid > 0 {
-                    crate::control::signal_settings(state.gui_pid);
-                    return Ok(());
+                    return crate::control::signal_settings(self.store.dir(), state.gui_pid)
+                        .map_err(AppError::Io);
                 }
             }
         }
@@ -481,6 +510,11 @@ impl App {
             // ESRCH 当没有 GUI，不重试；不因为 pid 复用去猜。
             libc::kill(state.gui_pid, libc::SIGUSR1);
         }
+        #[cfg(target_os = "windows")]
+        {
+            // 命名事件按数据目录隔离；GUI 没起来时 OpenEvent 失败，忽略。
+            let _ = crate::ipc::signal_wake(self.store.dir());
+        }
     }
 }
 
@@ -526,12 +560,17 @@ mod tests {
         let app = app(&dir.0, clock.clone());
         let first = app.start().unwrap();
         assert_eq!(first.revision, 1);
-        let mode = fs::metadata(dir.0.join("state.json"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(dir.0.join("state.json"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        assert!(fs::metadata(dir.0.join("state.json")).unwrap().is_file());
         let again = app.start().unwrap();
         assert_eq!(again.revision, 1, "running 再 start 不写盘");
         let paused = app.pause().unwrap();
@@ -773,5 +812,31 @@ mod tests {
             app.tick().unwrap().is_none(),
             "同一段只发一次，第二次 tick 不得重复"
         );
+    }
+
+    #[test]
+    fn lock_is_released_between_writes_and_times_out_when_held() {
+        let dir = TempDir::new();
+        let clock = FakeClock::new(WALL, UPTIME);
+        let app = app(&dir.0, clock.clone());
+        // 同一进程连续两次写都必须拿到锁：Windows 的 LockFileEx 也不可重入。
+        app.start().unwrap();
+        app.pause().unwrap();
+        assert_eq!(app.snapshot(false).unwrap().revision, 2);
+
+        let held = fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(dir.0.join("state.lock"))
+            .unwrap();
+        held.try_lock_exclusive().unwrap();
+        let started = Instant::now();
+        let locked = app.resume();
+        assert!(matches!(locked, Err(AppError::LockTimeout)), "锁被占用时必须超时");
+        assert!(started.elapsed() >= Duration::from_millis(450));
+        drop(held);
+        assert!(app.resume().is_ok(), "持锁方释放后必须能重新获取");
     }
 }

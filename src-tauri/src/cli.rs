@@ -11,7 +11,7 @@ pub fn requested() -> bool {
         return false;
     };
     // 没有参数才是 GUI。任何非 `-` 开头的第一个参数都按 CLI 处理，
-    // 这样未知子命令会得到退出码 2，而不是误启动一个菜单栏 App。
+    // 这样未知子命令会得到退出码 2，而不是误启动一个 GUI App。
     matches!(command.as_str(), "--help" | "-h" | "--version") || !command.starts_with('-')
 }
 
@@ -204,7 +204,7 @@ fn print_config(config: &Config, json: bool) -> Result<i32, AppError> {
 }
 
 pub const HELP: &str = "\
-soul-tomato — 菜单栏番茄钟
+soul-tomato — 菜单栏 / 托盘番茄钟
 
 用法：
   soul-tomato status [--json]
@@ -214,4 +214,4 @@ soul-tomato — 菜单栏番茄钟
   soul-tomato open
   soul-tomato --mcp-list | --mcp-stdio
 
-不带参数启动会打开菜单栏 App。";
+不带参数启动会打开菜单栏（macOS）或托盘（Windows）界面。";

@@ -439,6 +439,7 @@ pub fn tray_title(state: &State, clock: &dyn Clock) -> String {
     }
 }
 
+/// macOS 托盘 tooltip 的原格式（保持既有行为不变）。
 pub fn tray_tooltip(state: &State, config: &Config) -> String {
     format!(
         "SoulTomato · {} · 今日完成 {}/{}",
@@ -450,6 +451,66 @@ pub fn tray_tooltip(state: &State, config: &Config) -> String {
         state.completed_today,
         config.rounds_per_long_break
     )
+}
+
+/// Windows tooltip：阶段、剩余时间、运行状态与今日完成数。
+pub fn tray_tooltip_with_remaining(state: &State, config: &Config, clock: &dyn Clock) -> String {
+    let remaining = timer::format_remaining(remaining_seconds(state, clock));
+    format!(
+        "SoulTomato · {} · {} {} · 今日完成 {}/{}",
+        match state.status {
+            Status::Idle => "空闲",
+            Status::Running => "运行中",
+            Status::Paused => "已暂停",
+        },
+        state.phase.label(),
+        remaining,
+        state.completed_today,
+        config.rounds_per_long_break
+    )
+}
+
+/// Windows 托盘菜单顶部的状态行（Windows 托盘不支持标题文字，只能放进菜单项）。
+pub fn tray_status_line(state: &State, clock: &dyn Clock) -> String {
+    let remaining = timer::format_remaining(remaining_seconds(state, clock));
+    match state.status {
+        Status::Idle => format!("{} {} {remaining} · 空闲", state.phase.glyph(), state.phase.label()),
+        Status::Running => format!(
+            "{} {} {remaining} · 运行中",
+            state.phase.glyph(),
+            state.phase.label()
+        ),
+        Status::Paused => format!("⏸ {} {remaining} · 已暂停", state.phase.label()),
+    }
+}
+
+/// Windows 小浮窗内容；字段只增不改，供 `float.js` 渲染。
+pub fn float_payload(state: &State, config: &Config, clock: &dyn Clock) -> Value {
+    let remaining = remaining_seconds(state, clock);
+    json!({
+        "phase": state.phase.as_str(),
+        "phaseLabel": state.phase.label(),
+        "phaseGlyph": state.phase.glyph(),
+        "status": state.status.as_str(),
+        "statusLabel": match state.status {
+            Status::Idle => "空闲",
+            Status::Running => "运行中",
+            Status::Paused => "已暂停",
+        },
+        "remainingSeconds": remaining,
+        "remainingText": timer::format_remaining(remaining),
+        "completedToday": state.completed_today,
+        "roundsPerLongBreak": config.rounds_per_long_break,
+        "round": round_for(state.completed_today, config),
+    })
+}
+
+pub fn completion_title(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Work => "专注结束",
+        Phase::ShortBreak => "短休结束",
+        Phase::LongBreak => "长休结束",
+    }
 }
 
 #[cfg(test)]
@@ -685,5 +746,30 @@ mod tests {
         assert_eq!(tray_title(&s, &*clock), "🍅 24:52");
         pause(&mut s, &*clock);
         assert_eq!(tray_title(&s, &*clock), "⏸ 24:52");
+    }
+
+    #[test]
+    fn windows_status_texts_carry_phase_remaining_and_state() {
+        let clock = clock();
+        let config = Config::default();
+        let mut s = state(&clock, &config);
+        assert_eq!(tray_tooltip(&s, &config), "SoulTomato · 空闲 · 今日完成 0/4");
+        assert!(tray_tooltip_with_remaining(&s, &config, &*clock).contains("空闲"));
+        start(&mut s, &config, &*clock);
+        clock.advance(8_000);
+        let tooltip = tray_tooltip_with_remaining(&s, &config, &*clock);
+        assert!(
+            tooltip.contains("运行中") && tooltip.contains("专注") && tooltip.contains("24:52"),
+            "{tooltip}"
+        );
+        assert_eq!(tray_tooltip(&s, &config), "SoulTomato · 专注 · 今日完成 0/4");
+        assert_eq!(tray_status_line(&s, &*clock), "🍅 专注 24:52 · 运行中");
+        let payload = float_payload(&s, &config, &*clock);
+        assert_eq!(payload["remainingText"], "24:52");
+        assert_eq!(payload["phaseLabel"], "专注");
+        assert_eq!(payload["statusLabel"], "运行中");
+        pause(&mut s, &*clock);
+        assert_eq!(tray_status_line(&s, &*clock), "⏸ 专注 24:52 · 已暂停");
+        assert_eq!(completion_title(Phase::Work), "专注结束");
     }
 }

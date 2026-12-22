@@ -1,0 +1,115 @@
+/* Windows 小浮窗：192 × 64 逻辑像素，无边框透明窗口内的一张圆角卡片。 */
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+  cursor: default;
+  font: 13px/1.2 system-ui, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+}
+
+body { padding: 5px; }
+
+.float {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  height: 100%;
+  padding: 7px 6px 6px 12px;
+  border: 1px solid rgba(16, 16, 20, .08);
+  border-radius: 16px;
+  background: rgba(251, 251, 252, .96);
+  color: #101014;
+  box-shadow: 0 4px 14px rgba(16, 16, 20, .14);
+  transition: background .18s ease, border-color .18s ease;
+}
+
+.float__drag {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+.float__drag:active { cursor: grabbing; }
+
+.float__row {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+.float__glyph { font-size: 13px; line-height: 1; }
+
+.float__time {
+  font-size: 22px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.2px;
+  line-height: 1.05;
+}
+
+.float__meta {
+  display: flex;
+  gap: 4px;
+  margin-top: 2px;
+  color: #55555e;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.float__dot { opacity: .55; }
+
+.float__close {
+  align-self: flex-start;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #6b6b75;
+  font: 600 15px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.float__close:hover { background: #ededf0; color: #101014; }
+.float__close:active { opacity: .7; }
+.float__close:focus-visible { outline: 2px solid #51369c; outline-offset: 1px; }
+
+/* 运行中用番茄红状态点，暂停用琥珀色，空闲为灰。 */
+.float[data-status="running"] .float__glyph { filter: none; }
+.float[data-status="running"] .float__meta { color: #8c2f25; }
+.float[data-status="paused"] .float__meta { color: #8a5a12; }
+.float[data-status="idle"] .float__meta { color: #6b6b75; }
+
+.float.is-done {
+  animation: tomato-done .9s ease-in-out 2;
+}
+
+@keyframes tomato-done {
+  0%, 100% {
+    background: rgba(251, 251, 252, .96);
+    border-color: rgba(16, 16, 20, .08);
+    transform: scale(1);
+  }
+  50% {
+    background: #fff1ef;
+    border-color: #d9483b;
+    transform: scale(1.02);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .float.is-done { animation: none; background: #fff1ef; border-color: #d9483b; }
+}

@@ -1,11 +1,19 @@
 //! 跨进程的“叫醒 GUI”、系统通知与打开 App。
 //!
-//! 不监听端口：CLI/MCP 写完状态后只用本机信号 `SIGUSR1`。
+//! 不监听端口：macOS 用本机信号 `SIGUSR1` / `SIGUSR2`；Windows 用按数据目录命名的
+//! `Local\...` 事件（见 `ipc` 模块）。完成提醒在 macOS 走 `osascript`，在 Windows
+//! 走进程内提示窗（见 `float` 模块），都不建网络服务。
 
-use std::path::PathBuf;
+use std::path::Path;
 use std::process::Command;
+#[cfg(target_os = "windows")]
+use std::process::Stdio;
+
+#[cfg(not(target_os = "windows"))]
+use std::path::PathBuf;
 
 /// 打开已安装/已构建的 `SoulTomato.app`；MCP 的 `soultomato_open` 用。
+#[cfg(not(target_os = "windows"))]
 pub fn open_app() -> Result<(), String> {
     if let Some(bundle) = bundle_path() {
         return run_open(&[bundle.display().to_string()]);
@@ -13,16 +21,53 @@ pub fn open_app() -> Result<(), String> {
     run_open(&["-a".into(), "SoulTomato".into()])
 }
 
-/// 已在运行时让 GUI 打开设置窗（SIGUSR2）；没有 GUI 时由调用方拉起 App。
-pub fn signal_settings(pid: i32) {
-    #[cfg(unix)]
-    unsafe {
-        if pid > 0 {
-            libc::kill(pid, libc::SIGUSR2);
+/// Windows：拉起当前可执行文件的 GUI 模式（不带参数）。GUI/CLI/MCP 是同一个 exe，
+/// 只有确认没有 GUI 在跑时才会走到这里，所以不会与已有实例互相拉起。
+#[cfg(target_os = "windows")]
+pub fn open_app() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("找不到当前可执行文件：{e}"))?;
+    let mut command = Command::new(&exe);
+    // 不让 GUI 子进程继承 CLI/MCP 的 stdio 管道（否则客户端等不到 EOF）。
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        // 独立进程组，父进程（CLI/MCP）退出不影响 GUI；GUI exe 是 windows 子系统，不弹控制台。
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+    }
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("启动 {} 失败：{e}", exe.display()))
+}
+
+/// 已在运行时让 GUI 打开设置窗：macOS 发 SIGUSR2，Windows 置位设置事件。
+/// 返回错误让调用方知道“已有实例但没能通知到”，避免静默失败。
+pub fn signal_settings(dir: &Path, pid: i32) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = pid;
+        return crate::ipc::signal_settings(dir);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = dir;
+        #[cfg(unix)]
+        unsafe {
+            if pid > 0 {
+                libc::kill(pid, libc::SIGUSR2);
+            }
         }
+        let _ = pid;
+        Ok(())
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 pub fn bundle_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     for ancestor in exe.ancestors() {
@@ -46,6 +91,7 @@ pub fn bundle_path() -> Option<PathBuf> {
     None
 }
 
+#[cfg(not(target_os = "windows"))]
 fn run_open(args: &[String]) -> Result<(), String> {
     let status = Command::new("open")
         .args(args)
@@ -58,8 +104,9 @@ fn run_open(args: &[String]) -> Result<(), String> {
     }
 }
 
-/// 完成提醒。`osascript` 的通知身份由系统设置里的“脚本编辑器/终端”决定；
-/// 首版不引入离线不可得的通知插件，失败只记 stderr，不重试（方案 §3.5 / R3）。
+/// 完成提醒（macOS）。`osascript` 的通知身份由系统设置里的“脚本编辑器/终端”决定；
+/// 不引入离线不可得的通知插件，失败只记 stderr，不重试（方案 §3.5 / R3）。
+/// Windows 不调用本函数，改由 `float::show_reminder` 显示进程内提示窗。
 pub fn notify(message: &str) -> Result<(), String> {
     let script = format!(
         "display notification \"{}\" with title \"SoulTomato\" sound name \"Glass\"",

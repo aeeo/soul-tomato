@@ -1,13 +1,14 @@
-//! `config.json`：校验、0600 原子写、最近 10 份备份。
+//! `config.json`：校验、原子写（Unix 0600，Windows 依赖用户目录 ACL）、最近 10 份备份。
 //!
 //! 配置只影响「下一段」；正在跑的段用启用时解析出的时长，不热改。
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use crate::fsutil;
 
 pub const CONFIG_VERSION: u32 = 1;
 pub const BACKUP_COUNT: usize = 10;
@@ -21,6 +22,8 @@ pub struct Config {
     pub long_break_minutes: u32,
     pub rounds_per_long_break: u32,
     pub notify: bool,
+    /// Windows 小浮窗显隐；macOS 无小浮窗，该字段保留但不起作用。旧配置缺省为 true。
+    pub show_float: bool,
 }
 
 impl Default for Config {
@@ -32,6 +35,7 @@ impl Default for Config {
             long_break_minutes: 15,
             rounds_per_long_break: 4,
             notify: true,
+            show_float: true,
         }
     }
 }
@@ -124,7 +128,8 @@ pub fn load(dir: &Path) -> Result<Config, String> {
 
 pub fn save(dir: &Path, config: &Config) -> Result<(), String> {
     config.validate()?;
-    fs::create_dir_all(dir).map_err(|e| format!("创建配置目录 {} 失败：{e}", dir.display()))?;
+    fsutil::create_private_dir(dir)
+        .map_err(|e| format!("创建配置目录 {} 失败：{e}", dir.display()))?;
     let path = config_path(dir);
     if path.exists() {
         rotate_backups(dir)?;
@@ -138,13 +143,12 @@ pub fn save(dir: &Path, config: &Config) -> Result<(), String> {
             .map_err(|e| format!("写入 {} 失败：{e}", tmp.display()))?;
         file.write_all(b"\n")
             .map_err(|e| format!("写入 {} 失败：{e}", tmp.display()))?;
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("设置 0600 失败：{e}"))?;
+        fsutil::restrict_file(&tmp).map_err(|e| format!("收紧文件权限失败：{e}"))?;
         file.sync_all()
             .map_err(|e| format!("同步 {} 失败：{e}", tmp.display()))?;
     }
-    fs::rename(&tmp, &path).map_err(|e| format!("替换 {} 失败：{e}", path.display()))?;
-    sync_dir(dir);
+    fsutil::replace_file(&tmp, &path).map_err(|e| format!("替换 {} 失败：{e}", path.display()))?;
+    fsutil::sync_dir(dir);
     Ok(())
 }
 
@@ -163,15 +167,8 @@ fn rotate_backups(dir: &Path) -> Result<(), String> {
     }
     let first = dir.join("config.json.bak.1");
     fs::copy(&current, &first).map_err(|e| format!("备份 {} 失败：{e}", first.display()))?;
-    fs::set_permissions(&first, fs::Permissions::from_mode(0o600))
-        .map_err(|e| format!("设置备份 0600 失败：{e}"))?;
+    fsutil::restrict_file(&first).map_err(|e| format!("收紧备份权限失败：{e}"))?;
     Ok(())
-}
-
-fn sync_dir(dir: &Path) {
-    if let Ok(handle) = fs::File::open(dir) {
-        let _ = handle.sync_all();
-    }
 }
 
 #[cfg(test)]
@@ -227,12 +224,44 @@ mod tests {
         config.notify = false;
         save(&dir.0, &config).unwrap();
         assert_eq!(load(&dir.0).unwrap(), config);
-        let mode = fs::metadata(config_path(&dir.0))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(config_path(&dir.0))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+    }
+
+    #[test]
+    fn legacy_config_without_show_float_defaults_to_true() {
+        let dir = TempDir::new();
+        let legacy = serde_json::json!({
+            "version": 1,
+            "workMinutes": 30,
+            "shortBreakMinutes": 6,
+            "longBreakMinutes": 20,
+            "roundsPerLongBreak": 3,
+            "notify": false,
+        });
+        fs::write(config_path(&dir.0), serde_json::to_string(&legacy).unwrap()).unwrap();
+        let config = load(&dir.0).unwrap();
+        assert!(config.show_float, "旧配置缺 showFloat 时默认显示浮窗");
+        assert_eq!(config.work_minutes, 30);
+    }
+
+    #[test]
+    fn show_float_round_trips() {
+        let dir = TempDir::new();
+        let mut config = Config::default();
+        config.show_float = false;
+        save(&dir.0, &config).unwrap();
+        let raw = fs::read_to_string(config_path(&dir.0)).unwrap();
+        assert!(raw.contains("\"showFloat\": false"), "写入字段应为 showFloat：{raw}");
+        assert!(!load(&dir.0).unwrap().show_float);
     }
 
     #[test]

@@ -49,3 +49,36 @@ jobs:
 
       - name: Verify bundle
         run: codesign --verify --strict --verbose=2 build/SoulTomato.app
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Cargo tests (Windows)
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Package portable zip (Windows)
+        run: node scripts/package-windows.mjs
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoulTomato-windows-x64
+          path: |
+            dist/SoulTomato-*-windows-x64.zip
+            dist/SHA256SUMS-windows-x64
+          if-no-files-found: error

@@ -1,8 +1,9 @@
-//! 菜单栏：标题、原生菜单、完成闪一次、通知去重、设置窗、`SIGUSR1` 自管道。
+//! 托盘 / 菜单栏：标题、原生菜单、完成反馈、通知去重、设置窗、跨进程唤醒。
 //!
 //! 空闲/暂停不轮询：常驻线程在 `Condvar` 上等「running 或有待通知」，有事才每秒 tick。
+//! macOS 用菜单栏标题与 `SIGUSR1` 自管道；Windows 托盘不支持标题文字，状态放进
+//! 菜单项与 tooltip，跨进程唤醒用命名事件（见 `ipc` 模块）。
 
-use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
@@ -23,6 +24,10 @@ pub struct Gui {
     pub skip_item: MenuItem<tauri::Wry>,
     pub reset_item: MenuItem<tauri::Wry>,
     pub today_item: MenuItem<tauri::Wry>,
+    #[cfg(target_os = "windows")]
+    pub status_item: MenuItem<tauri::Wry>,
+    #[cfg(target_os = "windows")]
+    pub float_item: MenuItem<tauri::Wry>,
     _gui_lock: std::fs::File,
     active: Mutex<bool>,
     cv: Condvar,
@@ -72,13 +77,27 @@ pub fn menu_enabled(status: Status) -> MenuEnabled {
     }
 }
 
-/// 建菜单与托盘、管理 `Gui`、开设置窗、装信号管道、起 tick 线程。
+#[cfg(target_os = "windows")]
+fn float_item_text(show_float: bool) -> &'static str {
+    if show_float {
+        "隐藏小浮窗"
+    } else {
+        "显示小浮窗"
+    }
+}
+
+/// 建菜单与托盘、管理 `Gui`、开设置窗、装唤醒监听、起 tick 线程。
 pub fn setup(
     handle: &AppHandle,
     app: App,
     gui_lock: std::fs::File,
     state: &State,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let (config, warning) = app.config();
+    if let Some(warning) = warning {
+        eprintln!("[soul-tomato] {warning}");
+    }
+    let store_dir = app.store().dir().to_path_buf();
     let enabled = menu_enabled(state.status);
     let start = MenuItem::with_id(handle, "start", "开始", enabled.start, None::<&str>)?;
     let pause = MenuItem::with_id(handle, "pause", "暂停", enabled.pause, None::<&str>)?;
@@ -95,6 +114,48 @@ pub fn setup(
     let settings = MenuItem::with_id(handle, "settings", "设置…", true, None::<&str>)?;
     let quit = MenuItem::with_id(handle, "quit", "退出", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(handle)?;
+
+    #[cfg(target_os = "windows")]
+    let status_item = MenuItem::with_id(
+        handle,
+        "status",
+        core::tray_status_line(state, app.clock()),
+        false,
+        None::<&str>,
+    )?;
+    #[cfg(target_os = "windows")]
+    let float_item = MenuItem::with_id(
+        handle,
+        "float",
+        float_item_text(config.show_float),
+        true,
+        None::<&str>,
+    )?;
+    #[cfg(target_os = "windows")]
+    let status_separator = PredefinedMenuItem::separator(handle)?;
+    #[cfg(target_os = "windows")]
+    let float_separator = PredefinedMenuItem::separator(handle)?;
+
+    #[cfg(target_os = "windows")]
+    let menu = Menu::with_items(
+        handle,
+        &[
+            &status_item,
+            &status_separator,
+            &start,
+            &pause,
+            &resume,
+            &skip,
+            &reset,
+            &separator,
+            &today,
+            &float_item,
+            &float_separator,
+            &settings,
+            &quit,
+        ],
+    )?;
+    #[cfg(not(target_os = "windows"))]
     let menu = Menu::with_items(
         handle,
         &[
@@ -103,6 +164,10 @@ pub fn setup(
         ],
     )?;
 
+    #[cfg(not(target_os = "windows"))]
+    let initial_tooltip = core::tray_tooltip(state, &config);
+    #[cfg(target_os = "windows")]
+    let initial_tooltip = core::tray_tooltip_with_remaining(state, &config, app.clock());
     let gui = Gui {
         app,
         start_item: start,
@@ -111,6 +176,10 @@ pub fn setup(
         skip_item: skip,
         reset_item: reset,
         today_item: today,
+        #[cfg(target_os = "windows")]
+        status_item,
+        #[cfg(target_os = "windows")]
+        float_item,
         _gui_lock: gui_lock,
         active: Mutex::new(
             state.status == Status::Running || !state.pending_notifications.is_empty(),
@@ -121,23 +190,31 @@ pub fn setup(
 
     let builder = TrayIconBuilder::with_id("main")
         .menu(&menu)
-        .tooltip("SoulTomato")
-        .title("")
+        .tooltip(initial_tooltip)
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| handle_menu(app, event.id().as_ref()));
+    #[cfg(target_os = "macos")]
+    let builder = builder.title("").icon_as_template(true);
     builder
         .icon(tauri::include_image!("icons/tray.png"))
-        .icon_as_template(true)
         .build(handle)?;
 
     create_settings_window(handle)?;
+    #[cfg(target_os = "windows")]
+    if let Err(err) = crate::float::setup(handle, &store_dir, config.show_float) {
+        // 浮窗/提醒窗失败不拖垮托盘；CLI/MCP 与托盘菜单仍可用，错误写 stderr。
+        eprintln!("[soul-tomato] 初始化小浮窗/提醒窗失败（托盘继续运行）：{err}");
+    }
+    #[cfg(unix)]
     install_signal_handler(handle.clone());
+    #[cfg(target_os = "windows")]
+    crate::ipc::install_listener(handle.clone(), &store_dir)?;
     spawn_ticker(handle.clone());
     Ok(())
 }
 
 fn create_settings_window(handle: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let window = tauri::WebviewWindowBuilder::new(
+    let builder = tauri::WebviewWindowBuilder::new(
         handle,
         "settings",
         tauri::WebviewUrl::App("index.html".into()),
@@ -146,8 +223,11 @@ fn create_settings_window(handle: &AppHandle) -> Result<(), Box<dyn std::error::
     .inner_size(320.0, 420.0)
     .resizable(false)
     .maximizable(false)
-    .visible(false)
-    .build()?;
+    .visible(false);
+    // Windows 设置窗多一行「显示小浮窗」开关，窗口高一点避免滚动。
+    #[cfg(target_os = "windows")]
+    let builder = builder.inner_size(320.0, 464.0);
+    let window = builder.build()?;
     let hide_target = window.clone();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -176,9 +256,25 @@ fn handle_menu(handle: &AppHandle, id: &str) {
         "resume" => report(handle, gui.app.resume()),
         "skip" => report(handle, gui.app.skip()),
         "reset" => report(handle, gui.app.reset()),
+        "float" => toggle_float(handle),
         "settings" => open_settings(handle),
         "quit" => handle.exit(0),
         _ => {}
+    }
+}
+
+fn toggle_float(handle: &AppHandle) {
+    let Some(gui) = handle.try_state::<Gui>() else {
+        return;
+    };
+    let (mut config, warning) = gui.app.config();
+    if let Some(warning) = warning {
+        eprintln!("[soul-tomato] {warning}");
+    }
+    config.show_float = !config.show_float;
+    match gui.app.save_config(config) {
+        Ok(_) => update_ui(handle),
+        Err(err) => eprintln!("[soul-tomato] {err}"),
     }
 }
 
@@ -189,7 +285,7 @@ fn report(handle: &AppHandle, result: Result<State, crate::state::AppError>) {
     }
 }
 
-/// 把磁盘状态投影到菜单与标题；只在主线程调用。
+/// 把磁盘状态投影到菜单、托盘 tooltip 与（Windows）小浮窗；只在主线程调用。
 pub fn update_ui(handle: &AppHandle) {
     let Some(gui) = handle.try_state::<Gui>() else {
         return;
@@ -215,19 +311,59 @@ pub fn update_ui(handle: &AppHandle) {
     let _ = gui
         .today_item
         .set_text(format!("今日完成：{} 段", state.completed_today));
-    if let Some(tray) = handle.tray_by_id("main") {
-        let title = core::tray_title(&state, gui.app.clock());
-        if std::env::var_os("SOUL_TOMATO_DEBUG").is_some() {
-            eprintln!("[tray] title={title:?} status={}", state.status.as_str());
-        }
-        let _ = tray.set_title(Some(&title));
-        let _ = tray.set_tooltip(Some(&core::tray_tooltip(&state, &config)));
+    #[cfg(target_os = "windows")]
+    {
+        let _ = gui
+            .status_item
+            .set_text(core::tray_status_line(&state, gui.app.clock()));
+        let _ = gui.float_item.set_text(float_item_text(config.show_float));
     }
+    if let Some(tray) = handle.tray_by_id("main") {
+        #[cfg(target_os = "macos")]
+        {
+            let title = core::tray_title(&state, gui.app.clock());
+            if std::env::var_os("SOUL_TOMATO_DEBUG").is_some() {
+                eprintln!("[tray] title={title:?} status={}", state.status.as_str());
+            }
+            let _ = tray.set_title(Some(&title));
+        }
+        #[cfg(target_os = "windows")]
+        if std::env::var_os("SOUL_TOMATO_DEBUG").is_some() {
+            eprintln!(
+                "[tray] status={} remaining={}",
+                state.status.as_str(),
+                core::tray_title(&state, gui.app.clock())
+            );
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = tray.set_tooltip(Some(&core::tray_tooltip(&state, &config)));
+        #[cfg(target_os = "windows")]
+        let _ = tray.set_tooltip(Some(&core::tray_tooltip_with_remaining(
+            &state,
+            &config,
+            gui.app.clock(),
+        )));
+    }
+    #[cfg(target_os = "windows")]
+    crate::float::refresh(handle, &state, &config, gui.app.clock());
 }
 
+#[cfg(target_os = "macos")]
 fn set_tray_title(handle: &AppHandle, title: &str) {
     if let Some(tray) = handle.tray_by_id("main") {
         let _ = tray.set_title(Some(title));
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn set_tray_icon(handle: &AppHandle, done: bool) {
+    if let Some(tray) = handle.tray_by_id("main") {
+        let icon = if done {
+            tauri::include_image!("icons/32x32.png")
+        } else {
+            tauri::include_image!("icons/tray.png")
+        };
+        let _ = tray.set_icon(Some(icon));
     }
 }
 
@@ -266,34 +402,75 @@ fn on_completion(handle: &AppHandle, completion: Completion) {
         Some(gui) => gui.app.config(),
         None => (Config::default(), None),
     };
+    let message = control::completion_message(completion.phase, config.rounds_per_long_break);
     if config.notify {
-        let message = control::completion_message(completion.phase, config.rounds_per_long_break);
-        std::thread::spawn(move || match control::notify(&message) {
-            Ok(()) => eprintln!("[soul-tomato] [notify] sent"),
-            Err(err) => eprintln!("[soul-tomato] 通知失败：{err}"),
-        });
+        #[cfg(target_os = "macos")]
+        {
+            std::thread::spawn(move || match control::notify(&message) {
+                Ok(()) => eprintln!("[soul-tomato] [notify] sent"),
+                Err(err) => eprintln!("[soul-tomato] 通知失败：{err}"),
+            });
+        }
+        #[cfg(target_os = "windows")]
+        {
+            match crate::float::show_reminder(handle, completion.phase, &message) {
+                Ok(()) => eprintln!("[soul-tomato] [notify] reminder window shown"),
+                Err(err) => eprintln!("[soul-tomato] 通知失败：{err}"),
+            }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let _ = message;
     }
-    flash(handle.clone());
+    flash(handle.clone(), completion.phase);
 }
 
-/// 完成时 `✅` 与正常标题交替 3 次（200ms）。
-fn flash(handle: AppHandle) {
-    std::thread::spawn(move || {
-        for _ in 0..3 {
-            let tick = handle.clone();
-            let _ = handle.run_on_main_thread(move || set_tray_title(&tick, "✅"));
-            std::thread::sleep(Duration::from_millis(200));
+/// 完成反馈：macOS 交替托盘标题；Windows 用浮窗高亮 + 托盘图标闪烁
+/// （Windows 不支持托盘标题，不能让 `set_title` 变成空操作）。
+fn flash(handle: AppHandle, phase: core::Phase) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = phase;
+        // 完成时 `✅` 与正常标题交替 3 次（200ms）。
+        std::thread::spawn(move || {
+            for _ in 0..3 {
+                let tick = handle.clone();
+                let _ = handle.run_on_main_thread(move || set_tray_title(&tick, "✅"));
+                std::thread::sleep(Duration::from_millis(200));
+                let tick = handle.clone();
+                let _ = handle.run_on_main_thread(move || update_ui(&tick));
+                std::thread::sleep(Duration::from_millis(200));
+            }
             let tick = handle.clone();
             let _ = handle.run_on_main_thread(move || update_ui(&tick));
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        let tick = handle.clone();
-        let _ = handle.run_on_main_thread(move || update_ui(&tick));
-    });
+        });
+    }
+    #[cfg(target_os = "windows")]
+    {
+        crate::float::pulse(&handle, phase);
+        std::thread::spawn(move || {
+            for _ in 0..3 {
+                let done = handle.clone();
+                let _ = handle.run_on_main_thread(move || set_tray_icon(&done, true));
+                std::thread::sleep(Duration::from_millis(250));
+                let normal = handle.clone();
+                let _ = handle.run_on_main_thread(move || set_tray_icon(&normal, false));
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            let normal = handle.clone();
+            let _ = handle.run_on_main_thread(move || set_tray_icon(&normal, false));
+        });
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = (handle, phase);
 }
 
+#[cfg(unix)]
+use std::sync::atomic::{AtomicI32, Ordering};
+
+#[cfg(unix)]
 static SIGNAL_PIPE: AtomicI32 = AtomicI32::new(-1);
 
+#[cfg(unix)]
 extern "C" fn on_signal(signal: libc::c_int) {
     // 信号处理器里只做 async-signal-safe 的 write(1 byte)：SIGUSR1=重读，SIGUSR2=开设置窗。
     let fd = SIGNAL_PIPE.load(Ordering::Relaxed);
@@ -305,6 +482,7 @@ extern "C" fn on_signal(signal: libc::c_int) {
     }
 }
 
+#[cfg(unix)]
 fn install_signal_handler(handle: AppHandle) {
     let mut fds = [0i32; 2];
     let rc = unsafe { libc::pipe(fds.as_mut_ptr()) };

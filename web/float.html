@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SoulTomato 小浮窗</title>
+  <link rel="stylesheet" href="./float.css">
+</head>
+<body>
+  <div id="card" class="float" data-status="idle">
+    <div id="drag" class="float__drag" title="按住拖动小浮窗">
+      <div class="float__row">
+        <span id="glyph" class="float__glyph" aria-hidden="true">🍅</span>
+        <span id="time" class="float__time">25:00</span>
+      </div>
+      <div class="float__meta">
+        <span id="phase">专注</span>
+        <span class="float__dot" aria-hidden="true">·</span>
+        <span id="state">空闲</span>
+      </div>
+    </div>
+    <button id="close" class="float__close" type="button" aria-label="关闭小浮窗" title="关闭小浮窗（可从托盘菜单重新显示）">×</button>
+  </div>
+  <script src="./float.js"></script>
+</body>
+</html>

@@ -15,7 +15,9 @@
     long: document.getElementById('long'),
     rounds: document.getElementById('rounds'),
     notify: document.getElementById('notify'),
+    showFloat: document.getElementById('showFloat'),
   };
+  const floatRow = document.getElementById('floatRow');
 
   function say(text, tone) {
     hint.textContent = text;
@@ -32,6 +34,7 @@
     inputs.long.value = String(config.longBreakMinutes);
     inputs.rounds.value = String(config.roundsPerLongBreak);
     inputs.notify.checked = Boolean(config.notify);
+    inputs.showFloat.checked = config.showFloat !== false;
   }
 
   function readInt(field, min, max) {
@@ -44,21 +47,36 @@
 
   async function load() {
     if (!invoke) {
-      say('无法连到应用后端，请从菜单栏重新打开设置。', 'bad');
+      say('无法连到应用后端，请从菜单栏 / 托盘重新打开设置。', 'bad');
       return;
     }
     try {
       fill(await invoke('ui_get_config'));
+      await detectPlatform();
       say(' ');
     } catch (error) {
       say('读取配置失败：' + String(error), 'bad');
     }
   }
 
+  async function detectPlatform() {
+    if (!invoke) {
+      floatRow.hidden = true;
+      return;
+    }
+    try {
+      const platform = await invoke('ui_platform');
+      // macOS 没有小浮窗，保留原有设置窗内容不变。
+      floatRow.hidden = platform !== 'windows';
+    } catch (_) {
+      floatRow.hidden = true;
+    }
+  }
+
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!invoke) {
-      say('无法连到应用后端，请从菜单栏重新打开设置。', 'bad');
+      say('无法连到应用后端，请从菜单栏 / 托盘重新打开设置。', 'bad');
       return;
     }
     const work = readInt(inputs.work, 1, 180);
@@ -79,6 +97,7 @@
           longBreakMinutes: long,
           roundsPerLongBreak: rounds,
           notify: inputs.notify.checked,
+          showFloat: inputs.showFloat.checked,
         },
       });
       fill(saved);
