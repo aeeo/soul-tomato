@@ -1,14 +1,41 @@
 /* 320 × 420 菜单栏设置窗。标签与输入并排，提示换行时允许窗口内容滚动。 */
+:root {
+  color-scheme: light dark;
+  --bg: #fff8f2;
+  --card: #ffffff;
+  --ink: #2d201a;
+  --muted: #8a7568;
+  --line: rgba(45, 32, 26, 0.10);
+  --accent: #e2503f;
+  --accent-strong: #c43f30;
+  --accent-soft: rgba(226, 80, 63, 0.14);
+  --leaf: #4f8f5c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #211714;
+    --card: #2b1e19;
+    --ink: #f5e8df;
+    --muted: #b79c8c;
+    --line: rgba(255, 238, 220, 0.12);
+    --accent: #ff6f5c;
+    --accent-strong: #ff8a78;
+    --accent-soft: rgba(255, 111, 92, 0.18);
+    --leaf: #7ec28a;
+  }
+}
+
 body {
   margin: 0;
-  background: #fbfbfc;
-  color: #101014;
+  background: var(--bg);
+  color: var(--ink);
   font: 14px/1.5 system-ui, sans-serif;
 }
 
 .tomato { padding: 20px; }
 .tomato__title { margin: 0; font: 600 23px/1.2 system-ui, sans-serif; }
-.tomato__sub, .hint { margin: 4px 0 0; color: #55555e; font-size: 12px; }
+.tomato__sub, .hint { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 .tomato__form { display: grid; gap: 12px; margin-top: 16px; }
 .field, .tomato__switch, .tomato__actions {
   display: flex;
@@ -16,16 +43,16 @@ body {
   justify-content: space-between;
   gap: 8px;
 }
-.field { font-size: 13px; color: #55555e; }
+.field { font-size: 13px; color: var(--muted); }
 input, button { margin: 0; box-sizing: border-box; font: inherit; }
 input[type="number"] {
   width: 112px;
   height: 34px;
   padding: 0 10px;
-  border: 1px solid #dedee4;
+  border: 1px solid var(--line);
   border-radius: 12px;
-  background: white;
-  color: #101014;
+  background: var(--card);
+  color: var(--ink);
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
@@ -37,7 +64,7 @@ input[type="number"] {
   width: 38px;
   height: 22px;
   border-radius: 12px;
-  background: #898993;
+  background: var(--line);
   padding: 3px;
   cursor: pointer;
 }
@@ -47,26 +74,27 @@ input[type="number"] {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: white;
+  background: #ffffff;
 }
-#notify:checked, #showFloat:checked { background: #51369c; }
+#notify:checked, #showFloat:checked { background: var(--accent); }
 #notify:checked::before, #showFloat:checked::before { margin-left: auto; }
 
 .hint { min-height: 18px; overflow-wrap: anywhere; }
-.hint[data-tone="bad"] { color: #ad2531; }
-.hint[data-tone="ok"] { color: #126442; }
+.hint[data-tone="bad"] { color: var(--accent-strong); }
+.hint[data-tone="ok"] { color: var(--leaf); }
 button {
   flex: 1;
   height: 34px;
   border: none;
-  border-radius: 18px;
-  background: #17171c;
-  color: white;
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--card);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
-#close { background: transparent; color: #55555e; }
-#close:hover { background: #ededf0; }
+button:hover { background: var(--accent-strong); }
+#close { background: transparent; color: var(--muted); }
+#close:hover { background: var(--accent-soft); color: var(--ink); }
 button:active { opacity: .75; }
-:focus-visible { outline: 2px solid #51369c; outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

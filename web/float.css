@@ -1,4 +1,31 @@
 /* Windows 小浮窗：192 × 64 逻辑像素，无边框透明窗口内的一张圆角卡片。 */
+:root {
+  color-scheme: light dark;
+  --bg: #fff8f2;
+  --card: #ffffff;
+  --ink: #2d201a;
+  --muted: #8a7568;
+  --line: rgba(45, 32, 26, 0.10);
+  --accent: #e2503f;
+  --accent-strong: #c43f30;
+  --accent-soft: rgba(226, 80, 63, 0.14);
+  --leaf: #4f8f5c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #211714;
+    --card: #2b1e19;
+    --ink: #f5e8df;
+    --muted: #b79c8c;
+    --line: rgba(255, 238, 220, 0.12);
+    --accent: #ff6f5c;
+    --accent-strong: #ff8a78;
+    --accent-soft: rgba(255, 111, 92, 0.18);
+    --leaf: #7ec28a;
+  }
+}
+
 * { box-sizing: border-box; }
 
 html, body {
@@ -21,11 +48,11 @@ body { padding: 5px; }
   width: 100%;
   height: 100%;
   padding: 7px 6px 6px 12px;
-  border: 1px solid rgba(16, 16, 20, .08);
+  border: 1px solid var(--line);
   border-radius: 16px;
-  background: rgba(251, 251, 252, .96);
-  color: #101014;
-  box-shadow: 0 4px 14px rgba(16, 16, 20, .14);
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--ink) 16%, transparent);
   transition: background .18s ease, border-color .18s ease;
 }
 
@@ -62,7 +89,7 @@ body { padding: 5px; }
   display: flex;
   gap: 4px;
   margin-top: 2px;
-  color: #55555e;
+  color: var(--muted);
   font-size: 11px;
   white-space: nowrap;
 }
@@ -78,20 +105,20 @@ body { padding: 5px; }
   border: none;
   border-radius: 50%;
   background: transparent;
-  color: #6b6b75;
+  color: var(--muted);
   font: 600 15px/1 system-ui, sans-serif;
   cursor: pointer;
 }
 
-.float__close:hover { background: #ededf0; color: #101014; }
+.float__close:hover { background: var(--accent-soft); color: var(--ink); }
 .float__close:active { opacity: .7; }
-.float__close:focus-visible { outline: 2px solid #51369c; outline-offset: 1px; }
+.float__close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* 运行中用番茄红状态点，暂停用琥珀色，空闲为灰。 */
+/* 运行中用番茄红强调，暂停和空闲用次要文字色。 */
 .float[data-status="running"] .float__glyph { filter: none; }
-.float[data-status="running"] .float__meta { color: #8c2f25; }
-.float[data-status="paused"] .float__meta { color: #8a5a12; }
-.float[data-status="idle"] .float__meta { color: #6b6b75; }
+.float[data-status="running"] .float__meta { color: var(--accent-strong); }
+.float[data-status="paused"] .float__meta { color: var(--muted); }
+.float[data-status="idle"] .float__meta { color: var(--muted); }
 
 .float.is-done {
   animation: tomato-done .9s ease-in-out 2;
@@ -99,17 +126,17 @@ body { padding: 5px; }
 
 @keyframes tomato-done {
   0%, 100% {
-    background: rgba(251, 251, 252, .96);
-    border-color: rgba(16, 16, 20, .08);
+    background: var(--bg);
+    border-color: var(--line);
     transform: scale(1);
   }
   50% {
-    background: #fff1ef;
-    border-color: #d9483b;
+    background: var(--accent-soft);
+    border-color: var(--accent);
     transform: scale(1.02);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .float.is-done { animation: none; background: #fff1ef; border-color: #d9483b; }
+  .float.is-done { animation: none; background: var(--accent-soft); border-color: var(--accent); }
 }
