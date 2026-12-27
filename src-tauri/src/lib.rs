@@ -26,11 +26,7 @@ use tauri::Manager;
 #[tauri::command]
 fn ui_get_config(app: tauri::AppHandle) -> Result<config::Config, String> {
     let gui = app.state::<tray::Gui>();
-    let (config, warning) = gui.app.config();
-    if let Some(warning) = warning {
-        eprintln!("[soul-tomato] {warning}");
-    }
-    Ok(config)
+    config::load_for_settings(gui.app.store().dir())
 }
 
 #[tauri::command]

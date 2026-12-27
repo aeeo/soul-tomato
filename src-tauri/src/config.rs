@@ -116,6 +116,16 @@ pub fn load_or_default(dir: &Path) -> (Config, Option<String>) {
     }
 }
 
+/// 设置窗会把读取结果写回磁盘，只有首次使用且没有配置文件时才允许默认值。
+pub fn load_for_settings(dir: &Path) -> Result<Config, String> {
+    let path = config_path(dir);
+    match path.try_exists() {
+        Ok(false) => Ok(Config::default()),
+        Ok(true) => load(dir),
+        Err(err) => Err(format!("检查 {} 失败：{err}", path.display())),
+    }
+}
+
 pub fn load(dir: &Path) -> Result<Config, String> {
     let path = config_path(dir);
     let raw =
@@ -196,6 +206,23 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn settings_only_default_when_config_is_missing() {
+        let dir = TempDir::new();
+        let path = config_path(&dir.0);
+        assert_eq!(load_for_settings(&dir.0).unwrap(), Config::default());
+        fs::write(&path, r#"{"workMinutes":30}"#).unwrap();
+        assert_eq!(load_for_settings(&dir.0).unwrap().work_minutes, 30);
+        for bad in ["{", r#"{"workMinutes":0}"#, r#"{"version":2}"#] {
+            fs::write(&path, bad).unwrap();
+            assert!(load_for_settings(&dir.0).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+        }
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(load_for_settings(&dir.0).is_err());
     }
 
     #[test]
